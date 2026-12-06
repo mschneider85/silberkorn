@@ -89,6 +89,109 @@ pub fn set_animations(hwnd: isize, enabled: bool) {
     }
 }
 
+/// Whether the window should drop its (hidden) title bar style, see [`drop_caption`].
+static DROP_CAPTION: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Decides at startup whether [`drop_caption`] applies: with the display drawn by OpenGL (old
+/// Intel drivers there show the picture shifted down by a title bar height, see below), or as
+/// `SILBERKORN_TITELSTIL=ohne` / `mit` says, for testing on other machines.
+pub fn decide_drop_caption(opengl: bool) {
+    let drop = match std::env::var("SILBERKORN_TITELSTIL").ok().as_deref() {
+        Some("ohne") => true,
+        Some("mit") => false,
+        _ => opengl,
+    };
+    if drop {
+        log::info!("Fenster ohne Titelleisten-Stil (gegen Versatz bei OpenGL-Treibern)");
+    }
+    DROP_CAPTION.store(drop, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// winit keeps the title bar style (WS_CAPTION) on our undecorated windows and only hides the
+/// title bar through WM_NCCALCSIZE. Old OpenGL drivers (Intel HD 4600) still place the picture
+/// below the title bar they assume: a black band on top, everything shifted down, clicks
+/// landing above their target. Without the style they take the whole window. winit sets the
+/// style again with each change of a window (maximize, full screen), hence called per frame;
+/// for all app windows (main and viewer window, both undecorated), found by winit's window
+/// class among the windows of this (the UI) thread, so file dialogs and the like stay as they are.
+///
+/// Without the style Windows maximizes to the whole monitor, over the taskbar (as for a full
+/// screen window): [`limit_maximized`] keeps it to the work area.
+#[cfg(windows)]
+pub fn drop_captions() {
+    use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM};
+    use windows_sys::Win32::System::Threading::GetCurrentThreadId;
+    use windows_sys::Win32::UI::Shell::SetWindowSubclass;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        EnumThreadWindows, GWL_STYLE, GetClassNameW, GetWindowLongW, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowLongW,
+        SetWindowPos, WS_CAPTION, WS_SIZEBOX,
+    };
+    static SUBCLASSED: std::sync::Mutex<Vec<isize>> = std::sync::Mutex::new(Vec::new());
+    if !DROP_CAPTION.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    unsafe extern "system" fn each(hwnd: HWND, _: LPARAM) -> BOOL {
+        // SAFETY: plain Win32 calls on a window of this thread; the subclass procedure lives as
+        // long as the program.
+        unsafe {
+            let mut class = [0u16; 32];
+            let n = GetClassNameW(hwnd, class.as_mut_ptr(), class.len() as i32).max(0) as usize;
+            let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
+            // winit's helper windows are no resizable ones.
+            if String::from_utf16_lossy(&class[..n]) != "Window Class" || style & WS_SIZEBOX == 0 {
+                return 1;
+            }
+            let mut done = SUBCLASSED.lock().unwrap_or_else(|e| e.into_inner());
+            if !done.contains(&hwnd) {
+                done.push(hwnd);
+                if SetWindowSubclass(hwnd, Some(limit_maximized), 1, 0) == 0 {
+                    log::warn!("Fenster: Begrenzung beim Maximieren nicht möglich");
+                }
+            }
+            if style & WS_CAPTION != 0 {
+                SetWindowLongW(hwnd, GWL_STYLE, (style & !WS_CAPTION) as i32);
+                SetWindowPos(hwnd, 0, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            }
+            1
+        }
+    }
+    // SAFETY: enumerates the windows of this thread with the callback above.
+    unsafe {
+        EnumThreadWindows(GetCurrentThreadId(), Some(each), 0);
+    }
+}
+
+/// Maximized size and position: the work area of the window's monitor (relative to the
+/// monitor, as WM_GETMINMAXINFO expects).
+#[cfg(windows)]
+unsafe extern "system" fn limit_maximized(hwnd: isize, msg: u32, wparam: usize, lparam: isize, _id: usize, _data: usize) -> isize {
+    use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow};
+    use windows_sys::Win32::UI::Shell::DefSubclassProc;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MINMAXINFO, WM_GETMINMAXINFO};
+    // SAFETY: called by Windows with valid arguments; for WM_GETMINMAXINFO `lparam` points to a
+    // MINMAXINFO.
+    unsafe {
+        let result = DefSubclassProc(hwnd, msg, wparam, lparam);
+        if msg == WM_GETMINMAXINFO && lparam != 0 {
+            let mut mi: MONITORINFO = std::mem::zeroed();
+            mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+            if GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut mi) != 0 {
+                let (w, m) = (mi.rcWork, mi.rcMonitor);
+                let info = &mut *(lparam as *mut MINMAXINFO);
+                info.ptMaxPosition.x = w.left - m.left;
+                info.ptMaxPosition.y = w.top - m.top;
+                info.ptMaxSize.x = w.right - w.left;
+                info.ptMaxSize.y = w.bottom - w.top;
+            }
+            return 0;
+        }
+        result
+    }
+}
+
+#[cfg(not(windows))]
+pub fn drop_captions() {}
+
 #[cfg(windows)]
 fn placement(hwnd: isize) -> Option<windows_sys::Win32::UI::WindowsAndMessaging::WINDOWPLACEMENT> {
     use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowPlacement, WINDOWPLACEMENT};

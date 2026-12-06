@@ -89,22 +89,12 @@ impl App {
         let bar = ui.max_rect();
         let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
 
-        // The empty parts of the bar move the window; widgets added later take precedence.
-        let drag = ui.interact(bar, ui.id().with("drag"), Sense::click_and_drag());
-        if drag.double_clicked() {
-            ctx.send_viewport_cmd(ViewportCommand::Maximized(!maximized));
-        } else if drag.drag_started_by(PointerButton::Primary) {
-            ctx.send_viewport_cmd(ViewportCommand::StartDrag);
-        }
-
+        title_bar_drag(ui, bar, maximized);
         let buttons_left = bar.right() - 3.0 * WINDOW_BUTTON_WIDTH;
         let left = Rect::from_min_max(bar.min, pos2(buttons_left, bar.max.y));
         let menus_right = ui
             .scope_builder(UiBuilder::new().max_rect(left).layout(Layout::left_to_right(Align::Center)), |ui| {
-                ui.add_space(10.0);
-                let (rect, _) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::hover());
-                ui.painter().image(app_icon(ui.ctx()).id(), rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), egui::Color32::WHITE);
-                ui.add_space(6.0);
+                title_bar_icon(ui);
                 self.menu_bar(ui)
             })
             .inner;
@@ -131,18 +121,7 @@ impl App {
             }
         }
 
-        let kinds = [WindowButton::Minimize, if maximized { WindowButton::Restore } else { WindowButton::Maximize }, WindowButton::Close];
-        for (i, kind) in kinds.into_iter().enumerate() {
-            let x = buttons_left + i as f32 * WINDOW_BUTTON_WIDTH;
-            let rect = Rect::from_min_max(pos2(x, bar.min.y), pos2(x + WINDOW_BUTTON_WIDTH, bar.max.y));
-            if window_button(ui, rect, kind).clicked() {
-                ctx.send_viewport_cmd(match kind {
-                    WindowButton::Minimize => ViewportCommand::Minimized(true),
-                    WindowButton::Maximize | WindowButton::Restore => ViewportCommand::Maximized(!maximized),
-                    WindowButton::Close => ViewportCommand::Close,
-                });
-            }
-        }
+        window_buttons(ui, bar, maximized);
     }
 
     /// The menus of the title bar; returns the right edge of the menu titles.
@@ -815,6 +794,57 @@ enum WindowButton {
     Maximize,
     Restore,
     Close,
+}
+
+/// Title bar of a further window (the viewer window): icon, title, the same window buttons as
+/// the main window; moves the window like the main one.
+pub fn window_title_bar(ui: &mut Ui, title: &str) {
+    let bar = ui.max_rect();
+    let maximized = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false));
+    title_bar_drag(ui, bar, maximized);
+    let buttons_left = bar.right() - 3.0 * WINDOW_BUTTON_WIDTH;
+    let left = Rect::from_min_max(bar.min, pos2(buttons_left - 8.0, bar.max.y));
+    ui.scope_builder(UiBuilder::new().max_rect(left).layout(Layout::left_to_right(Align::Center)), |ui| {
+        title_bar_icon(ui);
+        ui.add(egui::Label::new(egui::RichText::new(title).size(12.5).color(theme::TEXT_DIM)).truncate().selectable(false));
+    });
+    window_buttons(ui, bar, maximized);
+}
+
+/// The empty parts of the bar move the window, a double click maximizes it; widgets added
+/// later take precedence.
+fn title_bar_drag(ui: &mut Ui, bar: Rect, maximized: bool) {
+    let drag = ui.interact(bar, ui.id().with("drag"), Sense::click_and_drag());
+    if drag.double_clicked() {
+        ui.ctx().send_viewport_cmd(ViewportCommand::Maximized(!maximized));
+    } else if drag.drag_started_by(PointerButton::Primary) {
+        ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
+    }
+}
+
+/// The app icon at the left of a title bar.
+fn title_bar_icon(ui: &mut Ui) {
+    ui.add_space(10.0);
+    let (rect, _) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::hover());
+    ui.painter().image(app_icon(ui.ctx()).id(), rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), egui::Color32::WHITE);
+    ui.add_space(6.0);
+}
+
+/// Minimize, maximize / restore and close at the right end of a title bar.
+fn window_buttons(ui: &mut Ui, bar: Rect, maximized: bool) {
+    let buttons_left = bar.right() - 3.0 * WINDOW_BUTTON_WIDTH;
+    let kinds = [WindowButton::Minimize, if maximized { WindowButton::Restore } else { WindowButton::Maximize }, WindowButton::Close];
+    for (i, kind) in kinds.into_iter().enumerate() {
+        let x = buttons_left + i as f32 * WINDOW_BUTTON_WIDTH;
+        let rect = Rect::from_min_max(pos2(x, bar.min.y), pos2(x + WINDOW_BUTTON_WIDTH, bar.max.y));
+        if window_button(ui, rect, kind).clicked() {
+            ui.ctx().send_viewport_cmd(match kind {
+                WindowButton::Minimize => ViewportCommand::Minimized(true),
+                WindowButton::Maximize | WindowButton::Restore => ViewportCommand::Maximized(!maximized),
+                WindowButton::Close => ViewportCommand::Close,
+            });
+        }
+    }
 }
 
 /// Window button with a Windows-style line glyph; close turns red on hover.

@@ -178,6 +178,8 @@ fn main() -> eframe::Result {
         }
         eframe::run_native("Silberkorn", options, Box::new(move |cc| {
             log_renderer(cc);
+            let opengl = cc.gl.is_some() || cc.wgpu_render_state.as_ref().is_some_and(|rs| rs.adapter.get_info().backend == eframe::wgpu::Backend::Gl);
+            window_placement::decide_drop_caption(opengl);
             if let Some(rs) = &cc.wgpu_render_state {
                 // wgpu's default handler panics, which would end the app on any error in drawing.
                 rs.device.on_uncaptured_error(std::sync::Arc::new(|e| log::error!("Grafikkarte der Anzeige: {e}")));

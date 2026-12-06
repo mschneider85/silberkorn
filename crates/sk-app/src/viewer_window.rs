@@ -16,6 +16,9 @@ pub struct ViewerWindow {
     pub pos: Option<[f32; 2]>,
     pub size: Option<[f32; 2]>,
     pub fullscreen: bool,
+    /// Maximized: `pos` and `size` stay those of the normal window (a maximized window lies a
+    /// few pixels beyond the monitor; opened there unmaximized, its title bar was cut off).
+    pub maximized: bool,
 }
 
 pub fn viewport_id() -> ViewportId {
@@ -52,16 +55,18 @@ impl App {
             (self.viewer_window.pos, self.viewer_window.fullscreen) = (None, false);
         }
         let w = self.viewer_window;
-        let mut builder = ViewportBuilder::default()
-            .with_title(format!("{} – Bild", self.window_title))
-            .with_inner_size(w.size.unwrap_or([1200.0, 800.0]))
-            .with_min_inner_size([320.0, 240.0]);
-        if let Some(p) = w.pos {
-            builder = builder.with_position(p);
-        }
-        // Only on opening: the window manager may move the window, which must not be undone.
+        let title = format!("{} – Bild", self.window_title);
+        // Its own title bar like the main window's (same window buttons).
+        let mut builder = ViewportBuilder::default().with_title(title.clone()).with_decorations(false).with_min_inner_size([320.0, 240.0]);
+        // Only on opening: the window manager may move the window, which must not be undone. A
+        // changed position or size in the builder becomes a command to the window, and the
+        // tracked one lags a frame behind: while the user drags the window, it was pulled back
+        // to where it just was, again and again.
         if !self.viewer_window_shown {
-            builder = builder.with_fullscreen(w.fullscreen);
+            builder = builder.with_inner_size(w.size.unwrap_or([1200.0, 800.0])).with_fullscreen(w.fullscreen).with_maximized(w.maximized);
+            if let Some(p) = w.pos {
+                builder = builder.with_position(p);
+            }
         }
         let main_ppp = self.pixels_per_point;
         ctx.show_viewport_immediate(viewport_id(), builder, |ui, class| {
@@ -97,10 +102,20 @@ impl App {
                 self.save_settings();
             }
             self.shortcuts(&vctx);
+            let fullscreen = fullscreen != toggle;
+            if !fullscreen {
+                egui::Panel::top("viewer_titlebar")
+                    .frame(crate::theme::chrome_frame(egui::Margin::ZERO))
+                    .exact_size(crate::chrome::TITLE_BAR_HEIGHT)
+                    .resizable(false)
+                    .show_separator_line(false)
+                    .show(ui, |ui| crate::chrome::window_title_bar(ui, &title));
+            }
             egui::CentralPanel::no_frame().show(ui, |ui| {
                 ui.painter().rect_filled(ui.max_rect(), 0.0, Color32::from_gray(10));
                 self.viewer(ui);
             });
+            crate::chrome::resize_edges(ui);
         });
         self.pixels_per_point = main_ppp;
         self.viewer_window_shown = self.viewer_window.open;
@@ -130,8 +145,20 @@ impl App {
 
     /// Remembers where the window is (saved when it changes).
     fn track_viewer_window(&mut self, ctx: &egui::Context) {
-        let (outer, inner, fullscreen) = ctx.input(|i| (i.viewport().outer_rect, i.viewport().inner_rect, i.viewport().fullscreen.unwrap_or(false)));
+        let (outer, inner, fullscreen, maximized) = ctx.input(|i| {
+            let v = i.viewport();
+            (v.outer_rect, v.inner_rect, v.fullscreen.unwrap_or(false), v.maximized)
+        });
         if fullscreen {
+            return;
+        }
+        if let Some(maximized) = maximized
+            && maximized != self.viewer_window.maximized
+        {
+            self.viewer_window.maximized = maximized;
+            self.viewer_window_moved = Some(std::time::Instant::now());
+        }
+        if self.viewer_window.maximized {
             return;
         }
         let pos = outer.map(|r| [r.min.x, r.min.y]);

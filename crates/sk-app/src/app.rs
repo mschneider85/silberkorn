@@ -3610,6 +3610,7 @@ impl App {
             self.save_settings();
         }
         self.native_window = crate::window_placement::native_handle(frame);
+        crate::window_placement::drop_captions();
         self.finish_leaving_fullscreen(&ctx);
         self.restore_window_animations();
         self.pixels_per_point = ctx.pixels_per_point();
