@@ -4,7 +4,7 @@ members = ["crates/sk-core", "crates/sk-app", "crates/sk-ai"]
 
 [workspace.package]
 edition = "2024"
-version = "0.3.0"
+version = "0.3.1"
 license = "MIT"
 
 [profile.dev]
