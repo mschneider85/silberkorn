@@ -997,7 +997,9 @@ impl App {
         sk_ai::denoise::register();
         sk_ai::demosaic::register();
         sk_ai::depth::register();
-        sk_core::gpu::set_enabled(settings.develop_gpu.unwrap_or(true));
+        // The graphics card failed right after the last start (see `guard::mark_gpu_failed`).
+        let gpu_failed = opts.persist_settings && crate::guard::take_gpu_fallback();
+        sk_core::gpu::set_enabled(settings.develop_gpu.unwrap_or(true) && !gpu_failed);
         // Sets up the graphics card and compiles the shaders while the window opens.
         std::thread::spawn(sk_core::pipeline::prepare_gpu);
         sk_core::cache::set_user_cache_limit(settings.cache_limit_gb.map_or(0, |gb| gb << 30));
@@ -1400,7 +1402,12 @@ impl App {
             Ok(d) if d.starts_with("palette") => app.palette.show_with(d.trim_start_matches("palette").trim_start_matches(':')),
             _ => {}
         }
-        if crate::guard::take_previous_crash() {
+        if gpu_failed {
+            // Kept off until switched on again in the settings.
+            app.save_settings();
+            app.report_error("Grafikkarte beim letzten Start ausgefallen – Entwicklung jetzt auf dem Prozessor, einschalten in den Einstellungen unter „Grafikkarte“");
+            crate::guard::take_previous_crash();
+        } else if crate::guard::take_previous_crash() {
             let dir = sk_core::paths::data_dir();
             app.report_error(format!("Silberkorn wurde zuletzt unerwartet beendet – Hinweise in {}", dir.join("panic.log").display()));
         }

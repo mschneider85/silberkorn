@@ -1338,7 +1338,8 @@ impl App {
 
     pub fn filmstrip(&mut self, ui: &mut Ui) {
         crate::tour::target(ui.ctx(), "filmstrip", ui.available_rect_before_wrap());
-        let visible = self.visible.clone();
+        // Only indices of the current entries (a stale list must not end the app).
+        let visible: Vec<usize> = self.visible.iter().copied().filter(|&i| i < self.entries.len()).collect();
         let mut clicked: Option<(PathBuf, Modifiers)> = None;
         let primary = self.primary_path();
         let cell = vec2(150.0, ui.available_height().clamp(90.0, 260.0) - 8.0);
@@ -1374,7 +1375,7 @@ impl App {
     pub fn grid(&mut self, ui: &mut Ui) {
         let rect = ui.available_rect_before_wrap();
         ui.painter().rect_filled(rect, 0.0, theme::BROWSER);
-        let visible = self.visible.clone();
+        let visible: Vec<usize> = self.visible.iter().copied().filter(|&i| i < self.entries.len()).collect();
         let primary = self.primary_path();
         let mut clicked: Option<(PathBuf, Modifiers)> = None;
         let mut open: Option<PathBuf> = None;

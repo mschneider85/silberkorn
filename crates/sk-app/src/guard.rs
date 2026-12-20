@@ -39,6 +39,33 @@ pub fn display_lost() -> bool {
     DISPLAY_LOST.load(Ordering::Relaxed)
 }
 
+/// This start follows a loss of the window's device right after the previous start (see
+/// [`mark_gpu_failed`]): the development pipeline stays off the graphics card.
+static GPU_FALLBACK: AtomicBool = AtomicBool::new(false);
+
+fn gpu_failed_marker() -> std::path::PathBuf {
+    sk_core::paths::data_dir().join("grafikkarte-ausgefallen")
+}
+
+/// The window's device was lost right after starting. Starting the same way would only repeat
+/// it (a slow card whose driver is reset when the pipeline keeps it busy too long), so the next
+/// start develops on the processor.
+pub fn mark_gpu_failed() {
+    let _ = std::fs::write(gpu_failed_marker(), timestamp());
+}
+
+/// Whether this start follows [`mark_gpu_failed`] (removes the marker).
+pub fn check_gpu_failed() -> bool {
+    let failed = std::fs::remove_file(gpu_failed_marker()).is_ok();
+    GPU_FALLBACK.store(failed, Ordering::Relaxed);
+    failed
+}
+
+/// Whether the app has to switch the graphics card off for development (once).
+pub fn take_gpu_fallback() -> bool {
+    GPU_FALLBACK.swap(false, Ordering::Relaxed)
+}
+
 /// Logs every panic (with thread, location and backtrace) and remembers it for [`take_panics`];
 /// the default output on stderr stays.
 pub fn install_hook() {

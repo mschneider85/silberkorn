@@ -284,9 +284,13 @@ impl App {
     }
 
     /// [`Self::refilter`] after the entries changed: a content search also needs the new ones
-    /// analysed.
+    /// analysed. Refiltered first in any case: while the search waits for its result, the list
+    /// shown would otherwise keep indices of the old entries.
     fn refilter_with_content(&mut self) {
-        if self.content.is_active() { self.update_content_search() } else { self.refilter() }
+        self.refilter();
+        if self.content.is_active() {
+            self.update_content_search();
+        }
     }
 
     pub fn index_of(&self, path: &Path) -> Option<usize> {

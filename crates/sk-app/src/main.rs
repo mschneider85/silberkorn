@@ -145,6 +145,7 @@ fn main() -> eframe::Result {
     if guard::mark_running() {
         log::warn!("Die letzte Sitzung wurde nicht normal beendet");
     }
+    let fallback_start = guard::check_gpu_failed();
     let is_session = arg.as_ref().is_some_and(|p| sk_core::session::is_session_file(p) || (p.is_dir() && sk_core::session::find_session_file(p).is_some()));
     let (folder, session) = if is_session { (None, arg) } else { (arg, None) };
 
@@ -207,11 +208,17 @@ fn main() -> eframe::Result {
             run(eframe::Renderer::Glow)
         })
     }));
+    let early = started.elapsed() <= std::time::Duration::from_secs(30);
     match result {
         Ok(result) => result,
-        // The window's device is gone (see `guard::set_display_lost`): start anew, unless that
-        // happens right after starting, which would only repeat itself.
-        Err(_) if guard::display_lost() && started.elapsed() > std::time::Duration::from_secs(30) => {
+        // The window's device is gone (see `guard::set_display_lost`): start anew. Right after
+        // starting that would only repeat itself, so then once more with development on the
+        // processor; if the device is lost even so, the app ends.
+        Err(_) if guard::display_lost() && (!early || !fallback_start) => {
+            if early {
+                log::warn!("Grafikkarte kurz nach dem Start ausgefallen: Entwicklung ab jetzt auf dem Prozessor");
+                guard::mark_gpu_failed();
+            }
             log::warn!("Silberkorn startet neu");
             guard::mark_clean_exit();
             // The new process becomes the instance.
